@@ -26,7 +26,7 @@ on:
 jobs:
   review:
     name: kagent pr-reviewer
-    runs-on: k8s-runner
+    runs-on: k8s-runner-small
     container:
       image: cimg/deploy:2026.11.1
     steps:
