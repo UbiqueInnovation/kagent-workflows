@@ -1,0 +1,17 @@
+name: pr-pi
+
+on:
+  workflow_call:
+    inputs:
+      agent:
+        type: string
+        default: "x/y"
+
+jobs:
+  review:
+    name: kagent pr-reviewer
+    runs-on: k8s-runner-small
+    permissions:
+      id-token: write
+    steps:
+      - run: echo "pr-pi ok"
