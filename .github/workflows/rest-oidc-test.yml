@@ -18,14 +18,21 @@ jobs:
     steps:
       - name: Probe the REST API
         env:
-          T_API: $GITHUB_TOKEN
+          T_API: ${{ github.token }}
+          T_ID: ${{ steps.mint.outputs.tok_api }}
         run: |
+          mint() { curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.github.com" | jq -r .value; }
+          T_ID=$(mint)
+          echo "id token length: ${#T_ID}"
           code() { curl -s -o /tmp/body -w '%{http_code}' "$@"; }
           H=(-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28')
           echo "1. GET repo, GITHUB_TOKEN:"
           code https://api.github.com/repos/UbiqueInnovation/kagent-workflows "${H[@]}" -H "Authorization: Bearer $T_DEFAULT"
           echo " | $(head -c 100 /tmp/body)"
-          echo "3. POST comment on PR #9, api-aud token:"
+          echo "2. GET repo, ID token (api.github.com aud):"
+          code https://api.github.com/repos/UbiqueInnovation/kagent-workflows "${H[@]}" -H "Authorization: Bearer $T_ID"
+          echo " | $(head -c 100 /tmp/body)"
+          echo "3. POST comment on PR #9, GITHUB_TOKEN:"
           code -X POST https://api.github.com/repos/UbiqueInnovation/kagent-workflows/issues/9/comments "${H[@]}" -H "Authorization: Bearer $T_API" -d '{"body":"probe comment (will delete)"}'
           echo " | $(head -c 150 /tmp/body)"
           CID=$(jq -r '.id // empty' /tmp/body)
