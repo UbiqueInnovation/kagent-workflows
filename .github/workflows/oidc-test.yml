@@ -1,0 +1,49 @@
+name: OIDC probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+jobs:
+  probe:
+    name: Can GitHub OIDC tokens reach the kagent controller?
+    runs-on: [self-hosted, linux, stable]
+    steps:
+      - name: Mint GitHub OIDC ID tokens
+        id: mint
+        env:
+          AUD_HOST: https://kagent.schlieren.ubique.ch
+          AUD_CLIENT: 74300a32-1886-40bc-9ad8-1ee8164447bd
+        run: |
+          mint() {
+            curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | jq -r .value
+          }
+          {
+            echo "tok_host=$(mint "$AUD_HOST")"
+            echo "tok_client=$(mint "$AUD_CLIENT")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Probe the gateway
+        env:
+          TOK_HOST: ${{ steps.mint.outputs.tok_host }}
+          TOK_CLIENT: ${{ steps.mint.outputs.tok_client }}
+          CARD: https://kagent.schlieren.ubique.ch/agents/kagent/infra-inspector/.well-known/agent-card.json
+        run: |
+          echo "::add-mask::$TOK_HOST"
+          echo "::add-mask::$TOK_CLIENT"
+          code() { curl -s -o /tmp/body -w '%{http_code}' "$@"; }
+          echo "1. no token:            $(code "$CARD")"
+          head -c 120 /tmp/body; echo
+          echo "2. GH token aud=host:   $(code -H "Authorization: Bearer $TOK_HOST" -H 'A2A-Version: 1.0' "$CARD")"
+          head -c 200 /tmp/body; echo
+          echo "3. GH token aud=client: $(code -H "Authorization: Bearer $TOK_CLIENT" -H 'A2A-Version: 1.0' "$CARD")"
+          head -c 200 /tmp/body; echo
+          echo "4. JSON-RPC card via gateway (aud=host):"
+          code -X POST https://kagent.schlieren.ubique.ch/agents/kagent/infra-inspector \
+            -H "Authorization: Bearer $TOK_HOST" -H 'A2A-Version: 1.0' -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":"1","method":"GetExtendedAgentCard","params":{}}'
+          echo
+          head -c 400 /tmp/body; echo
