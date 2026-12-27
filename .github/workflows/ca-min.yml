@@ -1,8 +1,0 @@
-name: ca-min
-
-on:
-  workflow_dispatch:
-
-jobs:
-  go:
-    uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-min.yml@main

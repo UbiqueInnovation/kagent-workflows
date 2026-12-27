@@ -1,8 +1,0 @@
-name: ca-abc2
-
-on:
-  workflow_dispatch:
-
-jobs:
-  go:
-    uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-abc2.yml@main

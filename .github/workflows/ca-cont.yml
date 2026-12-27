@@ -1,8 +1,0 @@
-name: ca-cont
-
-on:
-  workflow_dispatch:
-
-jobs:
-  go:
-    uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-cont.yml@main

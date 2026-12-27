@@ -1,8 +1,0 @@
-name: ca-w2
-
-on:
-  workflow_dispatch:
-
-jobs:
-  go:
-    uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-3inp.yml@main

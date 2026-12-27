@@ -1,8 +1,0 @@
-name: ca-inp
-
-on:
-  workflow_dispatch:
-
-jobs:
-  go:
-    uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-inp.yml@main
