@@ -72,19 +72,24 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
           MSG_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$A2A_AUD" | jq -r .value)
+          new_token() {
+            TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$A2A_AUD" | jq -r .value)
+          }
+          # post <json> <outfile> — body to the file, HTTP code to $CODE. No -f:
+          # a transient 5xx must not kill the poll loop (the shell runs -e).
           post() {
-            curl -sf -X POST "$A2A_URL/agents/$AGENT" \
+            CODE=$(curl -s -o "$2" -w '%{http_code}' -X POST "$A2A_URL/agents/$AGENT" \
               -H 'Content-Type: application/json' \
               -H 'A2A-Version: 1.0' \
               -H "Authorization: Bearer $TOKEN" \
-              --data "$1"
+              --data "$1") || CODE=000
           }
           # kagent creates a session only for a message WITHOUT contextId and
           # dedups sessions by message id — a fixed anchor id per PR therefore
           # pins one session; the server assigns the contextId, which the
           # real turn then reuses for continuity.
+          new_token
           post "$(jq -n --arg id "pr-$PR_NUMBER-session" --arg pr "$PR_NUMBER" '{
             jsonrpc: "2.0", id: "anchor", method: "SendMessage",
             params: {
@@ -92,10 +97,12 @@ jobs:
                 parts: [{ text: "Session anchor for PR \($pr) — opens the conversation; no review needed." }] },
               configuration: { returnImmediately: true }
             }
-          }')" > anchor.json
-          CONTEXT_ID=$(jq -r '[.. | objects | .contextId? // empty] | .[0] // empty' anchor.json)
+          }')" anchor.json
+          CONTEXT_ID=$(jq -r '[.. | objects | .contextId? // empty] | .[0] // empty' anchor.json 2>/dev/null || true)
           if [ -z "$CONTEXT_ID" ]; then
-            echo "--- anchor response:"; jq . anchor.json; exit 1
+            echo "--- anchor failed (HTTP ${CODE:-?}):"
+            jq . anchor.json 2>/dev/null || cat anchor.json
+            exit 1
           fi
           echo "contextId: $CONTEXT_ID"
           jq -n --arg text "$PROMPT" --arg id "$MSG_ID" --arg ctx "$CONTEXT_ID" '{
@@ -110,33 +117,42 @@ jobs:
           # the session accepts work.
           TASK_ID=""
           for try in $(seq 1 40); do
-            post "$(cat body.json)" > resp.json
-            TASK_ID=$(jq -r '[.. | objects | .taskId? // empty] | .[0] // empty' resp.json)
+            new_token
+            post "$(cat body.json)" resp.json
+            TASK_ID=$(jq -r '[.. | objects | .taskId? // empty] | .[0] // empty' resp.json 2>/dev/null || true)
             [ -n "$TASK_ID" ] && break
-            REASON=$(jq -r '.error.reason // .error.message // "unknown"' resp.json)
-            echo "send attempt $try: $REASON — retrying in 10s"
+            REASON=$(jq -r '.error.reason // .error.message // empty' resp.json 2>/dev/null || true)
+            echo "send attempt $try: ${REASON:-HTTP $CODE} — retrying in 10s"
             sleep 10
           done
           echo "--- SendMessage response:"
-          jq . resp.json
+          jq . resp.json 2>/dev/null || cat resp.json
           if [ -z "$TASK_ID" ]; then echo "no task id in response"; exit 1; fi
-          for i in $(seq 1 90); do
+          # The review runs for minutes; the OIDC token is refreshed per call.
+          # Transient HTTP failures retry; the check stays in progress until
+          # the task is terminal.
+          for i in $(seq 1 120); do
             sleep 10
+            new_token
             post "$(jq -n --arg id "$TASK_ID" \
-              '{jsonrpc: "2.0", id: "poll", method: "GetTask", params: {id: $id}}')" > poll.json
-            if jq -e '.error' poll.json >/dev/null 2>&1; then
-              echo "--- GetTask error:"; jq -c .error poll.json; break
+              '{jsonrpc: "2.0", id: "poll", method: "GetTask", params: {id: $id}}')" poll.json
+            if [ "$CODE" != "200" ]; then
+              echo "poll $i: HTTP $CODE — transient, retrying"
+              continue
             fi
-            STATE=$(jq -r '[.. | objects | .status? | objects | .state? | strings] | .[0] // empty' poll.json)
+            STATE=$(jq -r '[.. | objects | .status? | objects | .state? | strings] | .[0] // empty' poll.json 2>/dev/null || true)
             echo "poll $i: state=$STATE"
+            case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
+              *input*|*auth*) echo "task waits for input"; break;;
+            esac
             case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
               *complet*|*fail*|*cancel*|*error*) break;;
             esac
           done
           echo "--- final task:"
-          jq . poll.json
+          jq . poll.json 2>/dev/null || cat poll.json
           # The check must not read as "done" while the agent still works.
           case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
             *complet*|*fail*|*cancel*|*error*) ;;
-            *) echo "review task not terminal after 15 min: ${STATE:-unknown}"; exit 1;;
+            *) echo "review task not terminal: ${STATE:-unknown}"; exit 1;;
           esac
