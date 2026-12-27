@@ -10,7 +10,7 @@ on:
       trigger_phrase:
         description: Comment phrase that triggers a follow-up review
         type: string
-        default: '@kagent-review'
+        default: '@ubique-agent'
       a2a_url:
         description: Base URL of the kagent A2A endpoint
         type: string

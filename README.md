@@ -29,7 +29,7 @@ jobs:
   review:
     if: >-
       github.event_name == 'pull_request' ||
-      (github.event.issue.pull_request && contains(github.event.comment.body, '@kagent-review'))
+      (github.event.issue.pull_request && contains(github.event.comment.body, '@ubique-agent'))
     uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-review.yml@main
 ```
 
@@ -53,8 +53,8 @@ so a follow-up comment continues the same agent session as the original review.
 - `pull_request` opened/synchronize/ready_for_review → full review, posted as
   inline comments + one summary with a risk verdict (shadow mode first: no
   gating, no auto-merge).
-- Comment containing `@kagent-review` → the agent re-reads the PR thread
+- Comment containing `@ubique-agent` → the agent re-reads the PR thread
   (prior findings carry a `<!-- pr-review -->` marker) and follows up.
 
 Inputs: `agent` (default `kagent/pr-reviewer`), `trigger_phrase`
-(default `@kagent-review`), `a2a_url` (default the schlieren endpoint).
+(default `@ubique-agent`), `a2a_url` (default the schlieren endpoint).
