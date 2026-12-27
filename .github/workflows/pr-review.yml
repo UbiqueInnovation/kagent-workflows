@@ -75,8 +75,9 @@ jobs:
           TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$A2A_AUD" | jq -r .value)
           # Deterministic per repo+PR: repeating the contextId continues the
-          # agent's session, so follow-ups see the earlier review.
-          CONTEXT_ID="repo-$REPO-pr-$PR_NUMBER"
+          # agent's session, so follow-ups see the earlier review. kagent
+          # requires UUID session ids — derive one deterministically (v5).
+          CONTEXT_ID=$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "repo-%s-pr-%s" % (sys.argv[1], sys.argv[2])))' "$REPO" "$PR_NUMBER")
           post() {
             curl -sf -X POST "$A2A_URL/agents/$AGENT" \
               -H 'Content-Type: application/json' \
