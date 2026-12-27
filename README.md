@@ -31,7 +31,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: kagent-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: ubique-agent-code-review-${{ github.event.pull_request.number || github.event.issue.number }}
   cancel-in-progress: true
 
 jobs:
