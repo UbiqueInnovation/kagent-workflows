@@ -26,7 +26,7 @@ on:
 jobs:
   review:
     name: kagent pr-reviewer
-    runs-on: ubuntu-latest
+    runs-on: k8s-runner
     steps:
       - name: Build the review prompt
         id: prompt

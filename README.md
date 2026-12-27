@@ -49,5 +49,8 @@ jobs:
 - Comment containing `@kagent-review` → the agent re-reads the PR thread
   (prior findings carry a `<!-- pr-review -->` marker) and follows up.
 
+Runs on the org's in-cluster `k8s-runner` label (the gateway IP allowlist covers the
+runners' tailnet egress; GitHub-hosted runners are not allowlisted).
+
 Inputs: `agent` (default `kagent/pr-reviewer`), `trigger_phrase`
 (default `@kagent-review`), `a2a_url` (default the schlieren endpoint).

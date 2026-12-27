@@ -9,7 +9,7 @@ permissions:
 jobs:
   probe:
     name: Can GitHub OIDC tokens reach the kagent controller?
-    runs-on: [self-hosted, linux, stable]
+    runs-on: k8s-runner
     steps:
       - name: Mint GitHub OIDC ID tokens
         id: mint
