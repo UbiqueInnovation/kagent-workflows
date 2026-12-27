@@ -36,10 +36,11 @@ jobs:
 ### Auth
 
 No secrets: the call is authenticated with the GitHub-issued OIDC ID token
-(`permissions: id-token: write` on the caller). The `/agents` gateway route is
-IP-allowlisted (no OIDC), so the workflow must run on the in-cluster
-`k8s-runner-small` pool — GitHub-hosted runners are not allowlisted. The
-controller decodes the token and takes its identity from `sub`
+(`permissions: id-token: write` on the caller). The gateway verifies the token
+signature against GitHub's JWKS (`/agents/kagent` route) and the IP allowlist
+is the network boundary, so the workflow must run on the in-cluster
+`k8s-runner-small` pool; GitHub-hosted runners are not allowlisted. The
+controller takes its identity from `sub`
 (`repo:<org>/<repo>:…`), which doubles as the session identity.
 
 ### Session continuity
