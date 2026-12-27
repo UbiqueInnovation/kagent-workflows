@@ -131,7 +131,7 @@ jobs:
           # The review runs for minutes; the OIDC token is refreshed per call.
           # Transient HTTP failures retry; the check stays in progress until
           # the task is terminal.
-          for i in $(seq 1 120); do
+          for i in $(seq 1 180); do
             sleep 10
             new_token
             post "$(jq -n --arg id "$TASK_ID" \
@@ -154,5 +154,5 @@ jobs:
           # The check must not read as "done" while the agent still works.
           case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
             *complet*|*fail*|*cancel*|*error*) ;;
-            *) echo "review task not terminal: ${STATE:-unknown}"; exit 1;;
+            *) echo "review task not terminal after 30 min: ${STATE:-unknown}"; exit 1;;
           esac
