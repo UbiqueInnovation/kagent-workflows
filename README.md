@@ -45,8 +45,11 @@ controller takes its identity from `sub`
 
 ### Session continuity
 
-The A2A message carries a deterministic `contextId` (`repo-<org>/<repo>-pr-<n>`),
-so a follow-up comment continues the same agent session as the original review.
+kagent creates a session only for a message **without** `contextId` and dedups
+sessions by message id. The workflow therefore sends an idempotent **anchor**
+message (fixed id `pr-<n>-session`) first, reads the server-assigned
+`contextId` from its response, and sends the real review into that session —
+so every run and every follow-up comment continues the same conversation.
 
 ### Behaviour
 

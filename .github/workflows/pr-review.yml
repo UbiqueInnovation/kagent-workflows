@@ -74,10 +74,6 @@ jobs:
         run: |
           TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$A2A_AUD" | jq -r .value)
-          # Deterministic per repo+PR: repeating the contextId continues the
-          # agent's session, so follow-ups see the earlier review. kagent
-          # requires UUID session ids — derive one deterministically (v5).
-          CONTEXT_ID=$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "repo-%s-pr-%s" % (sys.argv[1], sys.argv[2])))' "$REPO" "$PR_NUMBER")
           post() {
             curl -sf -X POST "$A2A_URL/agents/$AGENT" \
               -H 'Content-Type: application/json' \
@@ -85,26 +81,42 @@ jobs:
               -H "Authorization: Bearer $TOKEN" \
               --data "$1"
           }
-          jq -n --arg text "$PROMPT" --arg id "$MSG_ID" --arg ctx "$CONTEXT_ID" '{
+          # kagent creates a session only for a message WITHOUT contextId and
+          # dedups sessions by message id — a fixed anchor id per PR therefore
+          # pins one session; the server assigns the contextId, which the
+          # real turn then reuses for continuity.
+          post "$(jq -n --arg id "pr-$PR_NUMBER-session" --arg pr "$PR_NUMBER" '{
+            jsonrpc: "2.0", id: "anchor", method: "SendMessage",
+            params: {
+              message: { messageId: $id, role: "ROLE_USER",
+                parts: [{ text: "Session anchor for PR \($pr) — opens the conversation; no review needed." }] },
+              configuration: { returnImmediately: true }
+            }
+          }')" > anchor.json
+          CONTEXT_ID=$(jq -r '[.. | objects | .contextId? // empty] | .[0] // empty' anchor.json)
+          if [ -z "$CONTEXT_ID" ]; then
+            echo "--- anchor response:"; jq . anchor.json; exit 1
+          fi
+          echo "contextId: $CONTEXT_ID"
+          post "$(jq -n --arg text "$PROMPT" --arg id "$MSG_ID" --arg ctx "$CONTEXT_ID" '{
             jsonrpc: "2.0", id: "review-1", method: "SendMessage",
             params: { message: {
               messageId: $id, role: "ROLE_USER", contextId: $ctx,
               parts: [{ text: $text }]
-            } }
-          }' > body.json
-          post "$(cat body.json)" > resp.json
+            }, configuration: { returnImmediately: true } }
+          }')" > resp.json
           echo "--- SendMessage response:"
           jq . resp.json
           TASK_ID=$(jq -r '[.. | objects | .taskId? // empty] | .[0] // empty' resp.json)
-          [ -n "$TASK_ID" ] || { echo "no task id in response"; exit 0; }
-          for i in $(seq 1 30); do
+          if [ -z "$TASK_ID" ]; then echo "no task id in response"; exit 1; fi
+          for i in $(seq 1 60); do
             sleep 10
             post "$(jq -n --arg id "$TASK_ID" \
               '{jsonrpc: "2.0", id: "poll", method: "GetTask", params: {id: $id}}')" > poll.json
             if jq -e '.error' poll.json >/dev/null 2>&1; then
               echo "--- GetTask error:"; jq -c .error poll.json; break
             fi
-            STATE=$(jq -r '[.. | objects | .state? | select(. != null)] | .[0] // empty' poll.json)
+            STATE=$(jq -r '[.. | objects | .status? | objects | .state? | strings] | .[0] // empty' poll.json)
             echo "poll $i: state=$STATE"
             case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
               *complet*|*fail*|*cancel*|*error*) break;;
