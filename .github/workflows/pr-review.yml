@@ -7,17 +7,7 @@ on:
         description: A2A agent to call, <namespace>/<name>
         type: string
         default: 'kagent/pr-reviewer'
-      trigger_phrase:
-        description: Comment phrase that triggers a follow-up review
-        type: string
-        default: '@kagent-review'
-      a2a_url:
-        description: Base URL of the kagent A2A endpoint
-        type: string
-        default: 'https://kagent.schlieren.ubique.ch'
 
-# The caller's workflow needs `permissions: id-token: write` — the A2A call
-# authenticates with the GitHub-issued OIDC ID token (no extra secrets).
 jobs:
   review:
     name: kagent pr-reviewer
@@ -27,65 +17,5 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - name: Build the review prompt
-        id: prompt
-        env:
-          REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          PR_TITLE: ${{ github.event.pull_request.title || '' }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login || github.event.comment.user.login }}
-          COMMENT_BODY: ${{ github.event.comment.body || '' }}
-          COMMENT_AUTHOR: ${{ github.event.comment.user.login || '' }}
-        run: |
-          {
-            echo "REPO: $REPO"
-            echo "EVENT: $EVENT"
-            echo "PR: #$PR_NUMBER ($PR_TITLE, by $PR_AUTHOR)"
-            if [ "$EVENT" = "issue_comment" ]; then
-              echo ""
-              echo "FOLLOW-UP: $COMMENT_AUTHOR wrote on the PR:"
-              echo "$COMMENT_BODY"
-              echo ""
-              echo "Re-read the PR thread (prior findings carry the pr-review marker),"
-              echo "answer the comment, and post updates via your GitHub tools."
-            else
-              echo ""
-              echo "Review this pull request: read AGENTS.md and .agents/ from the base"
-              echo "branch, verify every finding, post inline comments plus one summary"
-              echo "with a risk verdict, and mark prior-review duplicates as resolved."
-            fi
-          } > prompt.txt
-          {
-            echo 'text<<KAGENT_PROMPT_EOF'
-            cat prompt.txt
-            echo 'KAGENT_PROMPT_EOF'
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Call the kagent agent
-        env:
-          AGENT: ${{ inputs.agent }}
-          A2A_URL: ${{ inputs.a2a_url }}
-          A2A_AUD: ${{ inputs.a2a_url }}
-          PROMPT: ${{ steps.prompt.outputs.text }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          MSG_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$A2A_AUD" | jq -r .value)
-          # Deterministic per repo+PR: repeating the contextId continues the
-          # agent's session, so follow-ups see the earlier review.
-          CONTEXT_ID="repo-$REPO-pr-$PR_NUMBER"
-          jq -n --arg text "$PROMPT" --arg id "$MSG_ID" --arg ctx "$CONTEXT_ID" '{
-            jsonrpc: "2.0", id: "review-1", method: "SendMessage",
-            params: { message: {
-              messageId: $id, role: "ROLE_USER", contextId: $ctx,
-              parts: [{ text: $text }]
-            } }
-          }' > body.json
-          curl -sf -X POST "$A2A_URL/agents/$AGENT" \
-            -H 'Content-Type: application/json' \
-            -H 'A2A-Version: 1.0' \
-            -H "Authorization: Bearer $TOKEN" \
-            --data @body.json | jq '{state: .result.task.status.state, artifacts: [.result.task.artifacts[]?.parts[]?.text] }'
+      - name: Echo
+        run: echo "callee stripped to a bare echo"
