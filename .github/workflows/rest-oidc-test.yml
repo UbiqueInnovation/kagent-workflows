@@ -12,7 +12,9 @@ jobs:
     runs-on: k8s-runner-small
     container:
       image: cimg/deploy:2026.11.1
-    shell: bash
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Mint ID tokens
         id: mint
