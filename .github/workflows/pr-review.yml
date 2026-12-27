@@ -27,6 +27,8 @@ jobs:
   review:
     name: kagent pr-reviewer
     runs-on: k8s-runner
+    container:
+      image: cimg/deploy:2026.11.1
     steps:
       - name: Build the review prompt
         id: prompt
