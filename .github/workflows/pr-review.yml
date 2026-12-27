@@ -120,7 +120,7 @@ jobs:
           echo "--- SendMessage response:"
           jq . resp.json
           if [ -z "$TASK_ID" ]; then echo "no task id in response"; exit 1; fi
-          for i in $(seq 1 60); do
+          for i in $(seq 1 90); do
             sleep 10
             post "$(jq -n --arg id "$TASK_ID" \
               '{jsonrpc: "2.0", id: "poll", method: "GetTask", params: {id: $id}}')" > poll.json
@@ -135,3 +135,8 @@ jobs:
           done
           echo "--- final task:"
           jq . poll.json
+          # The check must not read as "done" while the agent still works.
+          case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
+            *complet*|*fail*|*cancel*|*error*) ;;
+            *) echo "review task not terminal after 15 min: ${STATE:-unknown}"; exit 1;;
+          esac
