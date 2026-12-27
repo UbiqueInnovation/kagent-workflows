@@ -77,6 +77,13 @@ jobs:
           # Deterministic per repo+PR: repeating the contextId continues the
           # agent's session, so follow-ups see the earlier review.
           CONTEXT_ID="repo-$REPO-pr-$PR_NUMBER"
+          post() {
+            curl -sf -X POST "$A2A_URL/agents/$AGENT" \
+              -H 'Content-Type: application/json' \
+              -H 'A2A-Version: 1.0' \
+              -H "Authorization: Bearer $TOKEN" \
+              --data "$1"
+          }
           jq -n --arg text "$PROMPT" --arg id "$MSG_ID" --arg ctx "$CONTEXT_ID" '{
             jsonrpc: "2.0", id: "review-1", method: "SendMessage",
             params: { message: {
@@ -84,8 +91,23 @@ jobs:
               parts: [{ text: $text }]
             } }
           }' > body.json
-          curl -sf -X POST "$A2A_URL/agents/$AGENT" \
-            -H 'Content-Type: application/json' \
-            -H 'A2A-Version: 1.0' \
-            -H "Authorization: Bearer $TOKEN" \
-            --data @body.json | jq '{state: .result.task.status.state, artifacts: [.result.task.artifacts[]?.parts[]?.text] }'
+          post "$(cat body.json)" > resp.json
+          echo "--- SendMessage response:"
+          jq . resp.json
+          TASK_ID=$(jq -r '[.. | objects | .taskId? // empty] | .[0] // empty' resp.json)
+          [ -n "$TASK_ID" ] || { echo "no task id in response"; exit 0; }
+          for i in $(seq 1 30); do
+            sleep 10
+            post "$(jq -n --arg id "$TASK_ID" \
+              '{jsonrpc: "2.0", id: "poll", method: "GetTask", params: {id: $id}}')" > poll.json
+            if jq -e '.error' poll.json >/dev/null 2>&1; then
+              echo "--- GetTask error:"; jq -c .error poll.json; break
+            fi
+            STATE=$(jq -r '[.. | objects | .state? | select(. != null)] | .[0] // empty' poll.json)
+            echo "poll $i: state=$STATE"
+            case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
+              *complet*|*fail*|*cancel*|*error*) break;;
+            esac
+          done
+          echo "--- final task:"
+          jq . poll.json
