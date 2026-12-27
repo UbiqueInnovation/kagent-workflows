@@ -1,0 +1,11 @@
+name: Call test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-review.yml@main
