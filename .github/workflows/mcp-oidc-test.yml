@@ -19,18 +19,23 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.githubcopilot.com" | jq -r .value)
           echo "::add-mask::$TOKEN"
           echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
-      - name: Probe api.githubcopilot.com/mcp with it
+      - name: Probe api.githubcopilot.com/mcp
         env:
           TOKEN: ${{ steps.mint.outputs.token }}
         run: |
+          echo "token length: ${#TOKEN}, first chars: ${TOKEN:0:20}"
           code() { curl -s -o /tmp/body -w '%{http_code}' "$@"; }
           INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}'
-          echo "1. full MCP, ID token:"
-          code -X POST https://api.githubcopilot.com/mcp/ -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$INIT"
-          echo " $(head -c 150 /tmp/body)"
-          echo "2. readonly MCP, ID token:"
-          code -X POST https://api.githubcopilot.com/mcp/readonly -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$INIT"
-          echo " $(head -c 150 /tmp/body)"
-          echo "3. full MCP, no token:"
-          code -X POST https://api.githubcopilot.com/mcp/ -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$INIT"
-          echo " $(head -c 150 /tmp/body)"
+          H=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
+          echo "1. full MCP, ID token w/ Bearer:"
+          code -X POST https://api.githubcopilot.com/mcp/ "${H[@]}" -H "Authorization: Bearer $TOKEN" -d "$INIT"
+          echo " | $(head -c 120 /tmp/body)"
+          echo "2. full MCP, ID token w/o Bearer:"
+          code -X POST https://api.githubcopilot.com/mcp/ "${H[@]}" -H "Authorization: $TOKEN" -d "$INIT"
+          echo " | $(head -c 120 /tmp/body)"
+          echo "3. full MCP, GITHUB_TOKEN:"
+          code -X POST https://api.githubcopilot.com/mcp/ "${H[@]}" -H "Authorization: Bearer $GITHUB_TOKEN" -d "$INIT"
+          echo " | $(head -c 120 /tmp/body)"
+          echo "4. full MCP, no token:"
+          code -X POST https://api.githubcopilot.com/mcp/ "${H[@]}" -d "$INIT"
+          echo " | $(head -c 120 /tmp/body)"
