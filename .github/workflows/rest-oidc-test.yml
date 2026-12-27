@@ -1,0 +1,46 @@
+name: REST OIDC probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  pull-requests: write
+
+jobs:
+  probe:
+    runs-on: k8s-runner-small
+    container:
+      image: cimg/deploy:2026.11.1
+    shell: bash
+    steps:
+      - name: Mint ID tokens
+        id: mint
+        run: |
+          mint() { curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | jq -r .value; }
+          {
+            echo "tok_default=$(mint '')"
+            echo "tok_api=$(mint 'https://api.github.com')"
+          } >> "$GITHUB_OUTPUT"
+      - name: Probe the REST API
+        env:
+          T_DEFAULT: ${{ steps.mint.outputs.tok_default }}
+          T_API: ${{ steps.mint.outputs.tok_api }}
+        run: |
+          code() { curl -s -o /tmp/body -w '%{http_code}' "$@"; }
+          H=(-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28')
+          echo "1. GET repo, default-aud token:"
+          code https://api.github.com/repos/UbiqueInnovation/kagent-workflows "${H[@]}" -H "Authorization: Bearer $T_DEFAULT"
+          echo " | $(head -c 100 /tmp/body)"
+          echo "2. GET repo, api.github.com-aud token:"
+          code https://api.github.com/repos/UbiqueInnovation/kagent-workflows "${H[@]}" -H "Authorization: Bearer $T_API"
+          echo " | $(head -c 100 /tmp/body)"
+          echo "3. POST comment on PR #9, api-aud token:"
+          code -X POST https://api.github.com/repos/UbiqueInnovation/kagent-workflows/issues/9/comments "${H[@]}" -H "Authorization: Bearer $T_API" -d '{"body":"probe comment (will delete)"}'
+          echo " | $(head -c 150 /tmp/body)"
+          CID=$(jq -r '.id // empty' /tmp/body)
+          if [ -n "$CID" ]; then
+            echo "4. DELETE that comment:"
+            code -X DELETE "https://api.github.com/repos/UbiqueInnovation/kagent-workflows/issues/comments/$CID" "${H[@]}" -H "Authorization: Bearer $T_API"
+            echo " | $(head -c 80 /tmp/body)"
+          fi
