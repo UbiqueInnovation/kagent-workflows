@@ -9,7 +9,9 @@ permissions:
 jobs:
   probe:
     name: Can GitHub OIDC tokens reach the kagent controller?
-    runs-on: k8s-runner
+    runs-on: k8s-runner-small
+    container:
+      image: cimg/deploy:2026.11.1
     steps:
       - name: Mint GitHub OIDC ID tokens
         id: mint
