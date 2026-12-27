@@ -1,0 +1,8 @@
+name: Reverse cross-repo probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  go:
+    uses: UbiqueInnovation/post-backend/.github/workflows/probe-callee.yml@kagent-review
