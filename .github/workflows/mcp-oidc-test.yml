@@ -20,10 +20,11 @@ jobs:
           echo "::add-mask::$TOKEN"
           echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
       - name: Probe api.githubcopilot.com/mcp
+        shell: bash
         env:
           TOKEN: ${{ steps.mint.outputs.token }}
         run: |
-          echo "token length: ${#TOKEN}, first chars: ${TOKEN:0:20}"
+          echo "token length: ${#TOKEN}, first chars: $(printf '%s' "$TOKEN" | cut -c1-20)"
           code() { curl -s -o /tmp/body -w '%{http_code}' "$@"; }
           INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}'
           H=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
