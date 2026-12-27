@@ -1,0 +1,19 @@
+name: Image tool probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: k8s-runner-small
+    container:
+      image: cimg/deploy:2026.11.1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |
+          for b in openssl jq curl kubectl node python3; do
+            printf '%s: ' "$b"; command -v "$b" || echo MISSING
+          done
+          node -e "const c=require('crypto');const k=c.createPrivateKey(require('fs').readFileSync(process.argv[1]));const s=c.createSign('RSA-SHA256');s.update('x');console.log('node rs256 ok:', s.sign(k,'base64url').length>0)" /dev/null 2>&1 | head -1
