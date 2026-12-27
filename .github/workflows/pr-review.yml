@@ -7,10 +7,6 @@ on:
         description: A2A agent to call, <namespace>/<name>
         type: string
         default: 'kagent/ubique-agent-code-reviewer'
-      trigger_phrase:
-        description: Comment phrase that triggers a follow-up review
-        type: string
-        default: '@ubique-agent'
       a2a_url:
         description: Base URL of the kagent A2A endpoint
         type: string

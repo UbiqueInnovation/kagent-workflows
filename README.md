@@ -73,5 +73,6 @@ so every run and every follow-up comment continues the same conversation.
 - Comment containing `@ubique-agent` → the agent re-reads the PR thread
   (prior findings carry a `<!-- pr-review -->` marker) and follows up.
 
-Inputs: `agent` (default `kagent/ubique-agent-code-reviewer`), `trigger_phrase`
-(default `@ubique-agent`), `a2a_url` (default the schlieren endpoint).
+Inputs: `agent` (default `kagent/ubique-agent-code-reviewer`) and `a2a_url`
+(default the schlieren endpoint). The trigger phrase lives in each caller's
+`if:` — the callee does not consume it.
