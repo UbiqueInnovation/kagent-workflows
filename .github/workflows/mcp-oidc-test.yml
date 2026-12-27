@@ -1,0 +1,36 @@
+name: MCP OIDC probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+jobs:
+  probe:
+    runs-on: k8s-runner-small
+    container:
+      image: cimg/deploy:2026.11.1
+    steps:
+      - name: Mint an ID token for the GitHub MCP audience
+        id: mint
+        run: |
+          TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.githubcopilot.com" | jq -r .value)
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+      - name: Probe api.githubcopilot.com/mcp with it
+        env:
+          TOKEN: ${{ steps.mint.outputs.token }}
+        run: |
+          code() { curl -s -o /tmp/body -w '%{http_code}' "$@"; }
+          INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}'
+          echo "1. full MCP, ID token:"
+          code -X POST https://api.githubcopilot.com/mcp/ -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$INIT"
+          echo " $(head -c 150 /tmp/body)"
+          echo "2. readonly MCP, ID token:"
+          code -X POST https://api.githubcopilot.com/mcp/readonly -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$INIT"
+          echo " $(head -c 150 /tmp/body)"
+          echo "3. full MCP, no token:"
+          code -X POST https://api.githubcopilot.com/mcp/ -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$INIT"
+          echo " $(head -c 150 /tmp/body)"
