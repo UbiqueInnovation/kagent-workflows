@@ -1,4 +1,4 @@
-name: PR review (reusable)
+name: ubique-agent code-review (reusable)
 
 on:
   workflow_call:
@@ -6,7 +6,7 @@ on:
       agent:
         description: A2A agent to call, <namespace>/<name>
         type: string
-        default: 'kagent/pr-reviewer'
+        default: 'kagent/ubique-agent-code-reviewer'
       trigger_phrase:
         description: Comment phrase that triggers a follow-up review
         type: string
@@ -20,7 +20,7 @@ on:
 # authenticates with the GitHub-issued OIDC ID token (no extra secrets).
 jobs:
   review:
-    name: kagent pr-reviewer
+    name: code-review
     runs-on: k8s-runner-small
     container:
       image: cimg/deploy:2026.11.1
