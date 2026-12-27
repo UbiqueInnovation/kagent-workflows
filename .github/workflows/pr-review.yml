@@ -15,20 +15,17 @@ on:
         description: Base URL of the kagent A2A endpoint
         type: string
         default: 'https://kagent.schlieren.ubique.ch'
-    secrets:
-      KAGENT_ENTRA_TENANT:
-        required: true
-      KAGENT_ENTRA_CLIENT_ID:
-        required: true
-      KAGENT_ENTRA_CLIENT_SECRET:
-        required: true
 
+# The caller's workflow needs `permissions: id-token: write` — the A2A call
+# authenticates with the GitHub-issued OIDC ID token (no extra secrets).
 jobs:
   review:
     name: kagent pr-reviewer
     runs-on: k8s-runner-small
     container:
       image: cimg/deploy:2026.11.1
+    permissions:
+      id-token: write
     steps:
       - name: Build the review prompt
         id: prompt
@@ -65,33 +62,25 @@ jobs:
             echo 'KAGENT_PROMPT_EOF'
           } >> "$GITHUB_OUTPUT"
 
-      - name: Get an Entra ID token
-        id: token
-        env:
-          TENANT: ${{ secrets.KAGENT_ENTRA_TENANT }}
-          CLIENT_ID: ${{ secrets.KAGENT_ENTRA_CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.KAGENT_ENTRA_CLIENT_SECRET }}
-        run: |
-          TOKEN=$(curl -sf -X POST "https://login.microsoftonline.com/$TENANT/oauth2/v2.0/token" \
-            -d "grant_type=client_credentials" \
-            -d "client_id=$CLIENT_ID" \
-            -d "client_secret=$CLIENT_SECRET" \
-            -d "scope=api://$CLIENT_ID/.default" | jq -r .access_token)
-          echo "::add-mask::$TOKEN"
-          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
-
       - name: Call the kagent agent
         env:
           AGENT: ${{ inputs.agent }}
           A2A_URL: ${{ inputs.a2a_url }}
-          TOKEN: ${{ steps.token.outputs.token }}
+          A2A_AUD: ${{ inputs.a2a_url }}
           PROMPT: ${{ steps.prompt.outputs.text }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
           MSG_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          jq -n --arg text "$PROMPT" --arg id "$MSG_ID" '{
+          TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$A2A_AUD" | jq -r .value)
+          # Deterministic per repo+PR: repeating the contextId continues the
+          # agent's session, so follow-ups see the earlier review.
+          CONTEXT_ID="repo-$REPO-pr-$PR_NUMBER"
+          jq -n --arg text "$PROMPT" --arg id "$MSG_ID" --arg ctx "$CONTEXT_ID" '{
             jsonrpc: "2.0", id: "review-1", method: "SendMessage",
             params: { message: {
-              messageId: $id, role: "ROLE_USER",
+              messageId: $id, role: "ROLE_USER", contextId: $ctx,
               parts: [{ text: $text }]
             } }
           }' > body.json

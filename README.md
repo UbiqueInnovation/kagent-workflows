@@ -22,24 +22,30 @@ on:
   issue_comment:
     types: [created]
 
+permissions:
+  id-token: write
+
 jobs:
   review:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event.issue.pull_request && contains(github.event.comment.body, '@kagent-review'))
     uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-review.yml@main
-    secrets:
-      KAGENT_ENTRA_TENANT: ${{ vars.KAGENT_ENTRA_TENANT }}
-      KAGENT_ENTRA_CLIENT_ID: ${{ secrets.KAGENT_ENTRA_CLIENT_ID }}
-      KAGENT_ENTRA_CLIENT_SECRET: ${{ secrets.KAGENT_ENTRA_CLIENT_SECRET }}
 ```
 
-### Required secrets (org or repo level)
+### Auth
 
-- `KAGENT_ENTRA_TENANT` / `KAGENT_ENTRA_CLIENT_ID` / `KAGENT_ENTRA_CLIENT_SECRET`:
-  Entra ID app registration for machine callers. The kagent controller runs in
-  `trusted-proxy` mode behind the gateway OIDC filter, so every A2A call needs
-  a bearer token from the same tenant.
+No secrets: the call is authenticated with the GitHub-issued OIDC ID token
+(`permissions: id-token: write` on the caller). The `/agents` gateway route is
+IP-allowlisted (no OIDC), so the workflow must run on the in-cluster
+`k8s-runner-small` pool — GitHub-hosted runners are not allowlisted. The
+controller decodes the token and takes its identity from `sub`
+(`repo:<org>/<repo>:…`), which doubles as the session identity.
+
+### Session continuity
+
+The A2A message carries a deterministic `contextId` (`repo-<org>/<repo>-pr-<n>`),
+so a follow-up comment continues the same agent session as the original review.
 
 ### Behaviour
 
@@ -48,9 +54,6 @@ jobs:
   gating, no auto-merge).
 - Comment containing `@kagent-review` → the agent re-reads the PR thread
   (prior findings carry a `<!-- pr-review -->` marker) and follows up.
-
-Runs on the org's in-cluster `k8s-runner` label (the gateway IP allowlist covers the
-runners' tailnet egress; GitHub-hosted runners are not allowlisted).
 
 Inputs: `agent` (default `kagent/pr-reviewer`), `trigger_phrase`
 (default `@kagent-review`), `a2a_url` (default the schlieren endpoint).
