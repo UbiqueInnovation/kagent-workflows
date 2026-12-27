@@ -16,4 +16,4 @@ jobs:
           for b in openssl jq curl kubectl node python3; do
             printf '%s: ' "$b"; command -v "$b" || echo MISSING
           done
-          node -e "const c=require('crypto');const k=c.createPrivateKey(require('fs').readFileSync(process.argv[1]));const s=c.createSign('RSA-SHA256');s.update('x');console.log('node rs256 ok:', s.sign(k,'base64url').length>0)" /dev/null 2>&1 | head -1
+          node -e "const c=require('crypto');const {privateKey}=c.generateKeyPairSync('rsa',{modulusLength:2048});const s=c.createSign('RSA-SHA256');s.update('x');console.log('node rs256 ok:', s.sign(privateKey,'base64url').length>0)" 2>&1 | head -1
