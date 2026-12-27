@@ -1,12 +1,16 @@
 # kagent-workflows
 
-Reusable GitHub Actions that call the kagent agents on the schlieren cluster
-(`https://kagent.schlieren.ubique.ch`, A2A JSON-RPC). Private: the agents and
-their prompts live cluster-side; repos only opt in with a workflow file.
+Reusable GitHub Actions that call the `ubique-agent-*` kagent agents on the
+schlieren cluster (`https://kagent.schlieren.ubique.ch`, A2A JSON-RPC). The
+agents and their prompts live cluster-side; this public repo holds only the
+workflow YAML, and repos opt in with a caller workflow file. Agent naming:
+`ubique-agent-<role>` (e.g. `ubique-agent-code-reviewer`, later
+`ubique-agent-security-reviewer`); the GitHub check reads
+`<caller job name> / <reusable job name>`, e.g. `ubique-agent / code-review`.
 
 ## pr-review.yml
 
-Reviews pull requests with the `kagent/pr-reviewer` agent and answers comments
+Reviews pull requests with the `kagent/ubique-agent-code-reviewer` agent and answers comments
 on the PR. The agent reads the repo and posts its findings via its own GitHub
 MCP credentials — the workflow only fires the A2A call, so it needs no GitHub
 permissions.
@@ -15,7 +19,7 @@ permissions.
 
 ```yaml
 # .github/workflows/kagent-review.yml
-name: kagent review
+name: ubique-agent code-review
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review]
@@ -23,13 +27,23 @@ on:
     types: [created]
 
 permissions:
+  contents: read
   id-token: write
 
+concurrency:
+  group: kagent-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
 jobs:
-  review:
+  pr-review:            # job id must differ from the callee's (`review`)
+    name: ubique-agent  # check reads "ubique-agent / code-review"
     if: >-
-      github.event_name == 'pull_request' ||
-      (github.event.issue.pull_request && contains(github.event.comment.body, '@ubique-agent'))
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false) ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request != null &&
+      github.event.comment.user.type != 'Bot' &&
+      contains(github.event.comment.body, '@ubique-agent'))
     uses: UbiqueInnovation/kagent-workflows/.github/workflows/pr-review.yml@main
 ```
 
@@ -59,5 +73,5 @@ so every run and every follow-up comment continues the same conversation.
 - Comment containing `@ubique-agent` → the agent re-reads the PR thread
   (prior findings carry a `<!-- pr-review -->` marker) and follows up.
 
-Inputs: `agent` (default `kagent/pr-reviewer`), `trigger_phrase`
+Inputs: `agent` (default `kagent/ubique-agent-code-reviewer`), `trigger_phrase`
 (default `@ubique-agent`), `a2a_url` (default the schlieren endpoint).
