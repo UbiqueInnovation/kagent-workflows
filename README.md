@@ -18,7 +18,7 @@ permissions.
 ### Participating repo
 
 ```yaml
-# .github/workflows/kagent-review.yml
+# .github/workflows/ubique-agent-code-review.yml
 name: ubique-agent code-review
 on:
   pull_request:
