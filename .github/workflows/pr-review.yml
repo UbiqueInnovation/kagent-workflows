@@ -12,8 +12,10 @@ on:
         type: string
         default: 'https://kagent.schlieren.ubique.ch'
 
-# The caller's workflow needs `permissions: id-token: write` — the A2A call
-# authenticates with the GitHub-issued OIDC ID token (no extra secrets).
+# The caller's workflow needs `permissions: id-token: write` (the A2A call
+# authenticates with the GitHub-issued OIDC ID token — no extra secrets) plus
+# `issues: write` and `pull-requests: write` (the relay step below comments
+# on the PR when the agent's own tools were down and it posted nothing).
 jobs:
   review:
     name: code-review
@@ -22,6 +24,8 @@ jobs:
       image: cimg/deploy:2026.11.1
     permissions:
       id-token: write
+      issues: write
+      pull-requests: write
     steps:
       - name: Build the review prompt
         id: prompt
@@ -152,3 +156,42 @@ jobs:
             *complet*|*fail*|*cancel*|*error*) ;;
             *) echo "review task not terminal after 45 min: ${STATE:-unknown}"; exit 1;;
           esac
+
+      # The agent's GitHub tooling can be down for a whole turn (observed:
+      # the hosted MCP answered 503 for every attempt) and the run then ends
+      # green with the answer trapped in the task result. Relay the task's
+      # final message as a comment when the run produced nothing newer than
+      # the trigger, so the PR always gets an answer.
+      - name: Relay the final message if the agent posted nothing
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          TRIGGER_AT: ${{ github.event.comment.created_at || github.event.pull_request.created_at || '' }}
+        run: |
+          [ -f poll.json ] || exit 0
+          STATE=$(jq -r '[.. | objects | .status? | objects | .state? | strings] | .[0] // empty' poll.json 2>/dev/null || true)
+          case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
+            *complet*) ;;
+            *) echo "task state=$STATE — nothing to relay"; exit 0 ;;
+          esac
+          if ! command -v gh >/dev/null 2>&1; then
+            echo "no gh CLI in the image — relay skipped"
+            exit 0
+          fi
+          LAST=$( { gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '.[-1].created_at // empty' 2>/dev/null;
+                   gh api "repos/$REPO/pulls/$PR_NUMBER/reviews" --jq '.[-1].submitted_at // empty' 2>/dev/null;
+                   gh api "repos/$REPO/pulls/$PR_NUMBER/comments" --jq '.[-1].created_at // empty' 2>/dev/null; } \
+                  | sort | tail -1)
+          if [[ -n "$TRIGGER_AT" && ! "$LAST" > "$TRIGGER_AT" ]]; then
+            TEXT=$(jq -r '[.. | objects | .text? // empty | select(type == "string")] | .[-1] // empty' poll.json 2>/dev/null || true)
+            if [ -n "$TEXT" ]; then
+              echo "nothing newer than the trigger ($LAST) — relaying the final message"
+              gh pr comment "$PR_NUMBER" --repo "$REPO" --body "$TEXT"
+            else
+              echo "no final message in the task result"
+            fi
+          else
+            echo "agent posted at ${LAST:-never} — relay skipped"
+          fi
