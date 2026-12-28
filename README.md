@@ -12,8 +12,9 @@ workflow YAML, and repos opt in with a caller workflow file. Agent naming:
 
 Reviews pull requests with the `kagent/ubique-agent-code-reviewer` agent and answers comments
 on the PR. The agent reads the repo and posts its findings via its own GitHub
-MCP credentials — the workflow only fires the A2A call, so it needs no GitHub
-permissions.
+MCP credentials; the workflow additionally posts one **status comment** per
+round — a live link to the kagent session, updated with the outcome (and
+carrying the agent's final message when its own tooling was down).
 
 ### Participating repo
 
@@ -29,9 +30,21 @@ on:
 permissions:
   contents: read
   id-token: write
+  # Status comment: posted and updated with the workflow token.
+  issues: write
+  pull-requests: write
 
 concurrency:
-  group: ubique-agent-code-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  # Real review runs share the PR group — the newest push cancels a stale
+  # review. Runs the job's `if:` skips (bot comments, drafts, non-mentions)
+  # get a unique group so they neither cancel nor get cancelled. Keep this
+  # condition in sync with the job's `if:`.
+  group: >-
+    ${{ ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+    (github.event_name == 'issue_comment' && github.event.issue.pull_request != null &&
+    github.event.comment.user.type != 'Bot' && contains(github.event.comment.body, '@ubique-agent')))
+    && format('ubique-agent-code-review-{0}', github.event.pull_request.number || github.event.issue.number)
+    || format('ubique-agent-idle-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -72,6 +85,10 @@ so every run and every follow-up comment continues the same conversation.
   gating, no auto-merge).
 - Comment containing `@ubique-agent` → the agent re-reads the PR thread
   (prior findings carry a `<!-- pr-review -->` marker) and follows up.
+- Every round posts a status comment (`<!-- ubique-agent-session -->`):
+  *posted before the turn* with a live link to the kagent session (anyone
+  logged in can watch the agent work), *PATCHed at the end* with the outcome —
+  or with the agent's final message when its GitHub tooling posted nothing.
 
 Inputs: `agent` (default `kagent/ubique-agent-code-reviewer`) and `a2a_url`
 (default the schlieren endpoint). The trigger phrase lives in each caller's

@@ -14,8 +14,8 @@ on:
 
 # The caller's workflow needs `permissions: id-token: write` (the A2A call
 # authenticates with the GitHub-issued OIDC ID token — no extra secrets) plus
-# `issues: write` and `pull-requests: write` (the relay step below comments
-# on the PR when the agent's own tools were down and it posted nothing).
+# `issues: write` and `pull-requests: write` (the status comment below is
+# posted and updated with the workflow token).
 jobs:
   review:
     name: code-review
@@ -71,6 +71,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
           MSG_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           new_token() {
             TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
@@ -105,6 +106,25 @@ jobs:
             exit 1
           fi
           echo "contextId: $CONTEXT_ID"
+          # Sticky status comment, posted before the turn starts: the session
+          # URL lets anyone watch the agent work live (logged in to kagent);
+          # the final step PATCHes the same comment with the outcome. The
+          # A2A contextId is the session id, and the UI route is
+          # /agents/<id>/conversation. Non-fatal — a missing comment must not
+          # kill the review.
+          WATCH_URL="$A2A_URL/agents/$CONTEXT_ID/conversation"
+          printf '%s' "$WATCH_URL" > watch_url.txt
+          STICKY=$(jq -n --arg u "$WATCH_URL" \
+            '{body: ("🤖 Review started — [watch the agent work live](\($u)).\n\n<!-- ubique-agent-session -->")}')
+          curl -sf -X POST -H "Authorization: bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL:-https://api.github.com}/repos/$REPO/issues/$PR_NUMBER/comments" \
+            --data "$STICKY" | jq -r '.id // empty' > sticky_id.txt || true
+          if [ -s sticky_id.txt ]; then
+            echo "sticky comment: $(cat sticky_id.txt) — watch: $WATCH_URL"
+          else
+            echo "sticky comment failed — non-fatal"
+          fi
           jq -n --arg text "$PROMPT" --arg id "$MSG_ID" --arg ctx "$CONTEXT_ID" '{
             jsonrpc: "2.0", id: "review-1", method: "SendMessage",
             params: { message: {
@@ -159,10 +179,9 @@ jobs:
 
       # The agent's GitHub tooling can be down for a whole turn (observed:
       # the hosted MCP answered 503 for every attempt) and the run then ends
-      # green with the answer trapped in the task result. Relay the task's
-      # final message as a comment when the run produced nothing newer than
-      # the trigger, so the PR always gets an answer.
-      - name: Relay the final message if the agent posted nothing
+      # green with the answer trapped in the task result. The status comment
+      # carries the outcome either way, so the PR always gets an answer.
+      - name: Update the status comment with the outcome
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,28 +189,42 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
           TRIGGER_AT: ${{ github.event.comment.created_at || github.event.pull_request.created_at || '' }}
         run: |
-          [ -f poll.json ] || exit 0
+          [ -s sticky_id.txt ] || { echo "no status comment — nothing to update"; exit 0; }
+          STICKY_ID=$(cat sticky_id.txt)
+          WATCH_URL=$(cat watch_url.txt 2>/dev/null || true)
+          API="${GITHUB_API_URL:-https://api.github.com}"
+          auth_get() {
+            curl -sf -H "Authorization: bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$1"
+          }
           STATE=$(jq -r '[.. | objects | .status? | objects | .state? | strings] | .[0] // empty' poll.json 2>/dev/null || true)
+          # Newest PR activity, excluding the status comments themselves —
+          # they are workflow noise, not the agent's answer.
+          LAST=$( { auth_get "$API/repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" \
+                     | jq -r '[.[] | select(.body | contains("ubique-agent-session") | not)] | .[-1].created_at // empty';
+                   auth_get "$API/repos/$REPO/pulls/$PR_NUMBER/reviews?per_page=100" \
+                     | jq -r '.[-1].submitted_at // empty';
+                   auth_get "$API/repos/$REPO/pulls/$PR_NUMBER/comments?per_page=100" \
+                     | jq -r '.[-1].created_at // empty'; } | sort | tail -1)
+          LINK="[watch the session]($WATCH_URL)."
           case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
-            *complet*) ;;
-            *) echo "task state=$STATE — nothing to relay"; exit 0 ;;
+            *complet*)
+              if [[ -n "$TRIGGER_AT" && ! "$LAST" > "$TRIGGER_AT" ]]; then
+                TEXT=$(jq -r '[.. | objects | .text? // empty | select(type == "string")] | .[-1] // empty' poll.json 2>/dev/null || true)
+                if [ -n "$TEXT" ]; then
+                  BODY="$TEXT"$'\n\n'"The agent posted nothing newer than the trigger — relaying its final message. $LINK"
+                else
+                  BODY="✅ Done — no final message in the task result. $LINK"
+                fi
+              else
+                BODY="✅ Review posted — see it on this PR. $LINK"
+              fi
+              ;;
+            *input*|*auth*) BODY="⏸ The task waits for input — continue in the session. $LINK";;
+            *fail*|*error*|*cancel*) BODY="⚠️ Task ended: ${STATE:-unknown}. $LINK";;
+            *) BODY="⏳ Still running after the poll budget — the work continues in the session. $LINK";;
           esac
-          if ! command -v gh >/dev/null 2>&1; then
-            echo "no gh CLI in the image — relay skipped"
-            exit 0
-          fi
-          LAST=$( { gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '.[-1].created_at // empty' 2>/dev/null;
-                   gh api "repos/$REPO/pulls/$PR_NUMBER/reviews" --jq '.[-1].submitted_at // empty' 2>/dev/null;
-                   gh api "repos/$REPO/pulls/$PR_NUMBER/comments" --jq '.[-1].created_at // empty' 2>/dev/null; } \
-                  | sort | tail -1)
-          if [[ -n "$TRIGGER_AT" && ! "$LAST" > "$TRIGGER_AT" ]]; then
-            TEXT=$(jq -r '[.. | objects | .text? // empty | select(type == "string")] | .[-1] // empty' poll.json 2>/dev/null || true)
-            if [ -n "$TEXT" ]; then
-              echo "nothing newer than the trigger ($LAST) — relaying the final message"
-              gh pr comment "$PR_NUMBER" --repo "$REPO" --body "$TEXT"
-            else
-              echo "no final message in the task result"
-            fi
-          else
-            echo "agent posted at ${LAST:-never} — relay skipped"
-          fi
+          NEW=$(jq -n --arg b "$BODY"$'\n\n<!-- ubique-agent-session -->' '{body: $b}')
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH \
+            -H "Authorization: bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$API/repos/$REPO/issues/comments/$STICKY_ID" --data "$NEW") || CODE=000
+          echo "status comment $STICKY_ID -> HTTP $CODE"
