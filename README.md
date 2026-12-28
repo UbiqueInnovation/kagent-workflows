@@ -90,9 +90,11 @@ so every run and every follow-up comment continues the same conversation.
   the end* with the outcome — or with the agent's final message when its
   GitHub tooling posted nothing. The session belongs to the workflow's OIDC
   identity and single-session reads are owner-filtered, so the link carries a
-  **share token** (minted once per session via the Connect SessionService and
-  reused from the comment while it lives); v1.1.1 shares are live views, so
-  anyone logged in to kagent watches the agent work in real time.
+  **share token** (minted once per session via the Connect SessionService —
+  the cluster's `kagent-api` route exposes that prefix, `/api/…SessionService/`,
+  to the workflow's identity — and reused from the comment while it lives);
+  v1.1.1 shares are live views, so anyone logged in to kagent watches the
+  agent work in real time.
 
 Inputs: `agent` (default `kagent/ubique-agent-code-reviewer`) and `a2a_url`
 (default the schlieren endpoint). The trigger phrase lives in each caller's
