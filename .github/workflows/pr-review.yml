@@ -106,13 +106,49 @@ jobs:
             exit 1
           fi
           echo "contextId: $CONTEXT_ID"
-          # Sticky status comment, posted before the turn starts: the session
-          # URL lets anyone watch the agent work live (logged in to kagent);
-          # the final step PATCHes the same comment with the outcome. The
-          # A2A contextId is the session id, and the UI route is
-          # /agents/<id>/conversation. Non-fatal — a missing comment must not
-          # kill the review.
-          WATCH_URL="$A2A_URL/agents/$CONTEXT_ID/conversation"
+          # The session belongs to the workflow's OIDC identity and single-session
+          # reads are owner-filtered, so logged-in users can only open it through
+          # a share token. The token comes back once, at creation: reuse the one
+          # recorded in a previous round's status comment while the share still
+          # exists, else mint (or re-mint) one. v1.1.1 shares are live views —
+          # no refresh needed.
+          connect() {
+            curl -sf -X POST -H 'Content-Type: application/json' \
+              -H "Authorization: Bearer $TOKEN" \
+              "$A2A_URL/$1" --data "$2"
+          }
+          SHARE_ID=$(connect kagent.api.v1.SessionService/ListSessionShares \
+            "$(jq -n --arg s "$CONTEXT_ID" '{sessionId: $s}')" \
+            | jq -r '.shares[0].id // empty' 2>/dev/null || true)
+          SHARE_TOKEN=""
+          if [ -n "$SHARE_ID" ]; then
+            SHARE_TOKEN=$(curl -sf -H "Authorization: bearer $GH_TOKEN" \
+              "${GITHUB_API_URL:-https://api.github.com}/repos/$REPO/issues/$PR_NUMBER/comments?per_page=100&sort=created&direction=desc" \
+              | jq -r '[.[] | select(.body | contains("ubique-agent-session"))][0].body // empty' \
+              | grep -oE '/shared/agent/[^/)]+/[^/ )]+' | tail -1 | sed 's#.*/##' || true)
+            if [ -z "$SHARE_TOKEN" ]; then
+              # Share exists but its token is lost — re-mint.
+              connect kagent.api.v1.SessionService/RevokeSessionShare \
+                "$(jq -n --arg i "$SHARE_ID" '{shareId: $i}')" >/dev/null 2>&1 || true
+              SHARE_ID=""
+            fi
+          fi
+          if [ -z "$SHARE_ID" ]; then
+            SHARE_TOKEN=$(connect kagent.api.v1.SessionService/CreateSessionShare \
+              "$(jq -n --arg s "$CONTEXT_ID" '{sessionId: $s}')" \
+              | jq -r '.token // empty' 2>/dev/null || true)
+          fi
+          # Sticky status comment, posted before the turn starts so anyone can
+          # watch the agent work live; the final step PATCHes the same comment
+          # with the outcome. Non-fatal — a missing comment must not kill the
+          # review. Without a share token the URL is owner-only; it still tells
+          # the round's story.
+          if [ -n "$SHARE_TOKEN" ]; then
+            WATCH_URL="$A2A_URL/shared/agent/$CONTEXT_ID/$SHARE_TOKEN"
+          else
+            WATCH_URL="$A2A_URL/agents/$CONTEXT_ID/conversation"
+            echo "share unavailable — status comment falls back to the owner-only URL"
+          fi
           printf '%s' "$WATCH_URL" > watch_url.txt
           STICKY=$(jq -n --arg u "$WATCH_URL" \
             '{body: ("🤖 Review started — [watch the agent work live](\($u)).\n\n<!-- ubique-agent-session -->")}')
@@ -198,20 +234,28 @@ jobs:
           }
           STATE=$(jq -r '[.. | objects | .status? | objects | .state? | strings] | .[0] // empty' poll.json 2>/dev/null || true)
           # Newest PR activity, excluding the status comments themselves —
-          # they are workflow noise, not the agent's answer.
-          LAST=$( { auth_get "$API/repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" \
-                     | jq -r '[.[] | select(.body | contains("ubique-agent-session") | not)] | .[-1].created_at // empty';
+          # they are workflow noise, not the agent's answer. (Issue comments
+          # default to oldest-first; ask for newest-first and take the head.)
+          LAST=$( { auth_get "$API/repos/$REPO/issues/$PR_NUMBER/comments?per_page=100&sort=created&direction=desc" \
+                     | jq -r '[.[] | select(.body | contains("ubique-agent-session") | not)][0].created_at // empty';
                    auth_get "$API/repos/$REPO/pulls/$PR_NUMBER/reviews?per_page=100" \
                      | jq -r '.[-1].submitted_at // empty';
                    auth_get "$API/repos/$REPO/pulls/$PR_NUMBER/comments?per_page=100" \
                      | jq -r '.[-1].created_at // empty'; } | sort | tail -1)
+          # LAST is newer than the trigger? (POSIX string comparison via sort.)
+          POSTED_AFTER=no
+          if [ -n "$TRIGGER_AT" ] && [ -n "$LAST" ]; then
+            if [ "$(printf '%s\n%s\n' "$TRIGGER_AT" "$LAST" | sort | tail -1)" = "$LAST" ] && [ "$LAST" != "$TRIGGER_AT" ]; then
+              POSTED_AFTER=yes
+            fi
+          fi
           LINK="[watch the session]($WATCH_URL)."
           case "$(printf '%s' "$STATE" | tr '[:upper:]' '[:lower:]')" in
             *complet*)
-              if [[ -n "$TRIGGER_AT" && ! "$LAST" > "$TRIGGER_AT" ]]; then
+              if [ "$POSTED_AFTER" = no ]; then
                 TEXT=$(jq -r '[.. | objects | .text? // empty | select(type == "string")] | .[-1] // empty' poll.json 2>/dev/null || true)
                 if [ -n "$TEXT" ]; then
-                  BODY="$TEXT"$'\n\n'"The agent posted nothing newer than the trigger — relaying its final message. $LINK"
+                  BODY=$(printf '%s\n\n%s' "$TEXT" "The agent posted nothing newer than the trigger — relaying its final message. $LINK")
                 else
                   BODY="✅ Done — no final message in the task result. $LINK"
                 fi
@@ -223,7 +267,8 @@ jobs:
             *fail*|*error*|*cancel*) BODY="⚠️ Task ended: ${STATE:-unknown}. $LINK";;
             *) BODY="⏳ Still running after the poll budget — the work continues in the session. $LINK";;
           esac
-          NEW=$(jq -n --arg b "$BODY"$'\n\n<!-- ubique-agent-session -->' '{body: $b}')
+          FULL=$(printf '%s\n\n%s' "$BODY" "<!-- ubique-agent-session -->")
+          NEW=$(jq -n --arg b "$FULL" '{body: $b}')
           CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH \
             -H "Authorization: bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "$API/repos/$REPO/issues/comments/$STICKY_ID" --data "$NEW") || CODE=000
