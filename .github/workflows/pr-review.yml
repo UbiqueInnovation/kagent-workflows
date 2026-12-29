@@ -159,6 +159,15 @@ jobs:
           }
           connect kagent.api.v1.SessionService/ListSessionShares "$CONTEXT_ID"
           LIST_CODE=$(cat connect.code 2>/dev/null || echo '?')
+          # Diagnostic: the same call forced over HTTP/1.1 — if this one gets a
+          # body while the protocol-negotiated (h2) call stays empty, the
+          # gateway hop treats the two protocols differently.
+          curl -s --http1.1 -o probe.out -w '%{http_code}' -X POST \
+            -H 'Content-Type: application/grpc-web+proto' \
+            -H "Authorization: Bearer $TOKEN" \
+            "$A2A_URL/api/kagent.api.v1.SessionService/ListSessionShares" \
+            --data-binary @req.bin > probe.code || true
+          echo "h1.1 probe: $(cat probe.code 2>/dev/null) body=$(wc -c < probe.out 2>/dev/null | tr -d ' ')B"
           # shares[0].id: when a share exists, bytes 8-9 of the response are
           # the id field's tag+len (0a 24) and the UUID occupies bytes 10-45.
           SHARE_ID=""
