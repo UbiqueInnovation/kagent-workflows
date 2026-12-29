@@ -120,7 +120,7 @@ jobs:
           # 0a 24 + the 36-byte value. The body goes through a file — command
           # substitution would eat the frame header's NUL bytes — as do the
           # HTTP code (subshells) and the response (parsed below).
-          grpc_body() { printf '\x00\x00\x00\x26\x0a\x24%s' "$1" > req.bin; }
+          grpc_body() { printf '\x00\x00\x00\x00\x26\x0a\x24%s' "$1" > req.bin; }
           connect() {
             grpc_body "$2"
             curl -s -D connect.hdr -o connect.out -w '%{http_code} h%{http_version}' -X POST \

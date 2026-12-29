@@ -1,0 +1,54 @@
+# Throwaway diagnostic: the share RPCs reach the gRPC-Web handler through the
+# gateway but grpc-go answers "received message larger than max" for a 43-byte
+# body. Print the full grpc-message, the exact request curl sends, and a native
+# gRPC variant for comparison. Delete once the share mint is green.
+name: share-probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: k8s-runner-small
+    container:
+      image: cimg/deploy:2026.11.1
+    permissions:
+      id-token: write
+    steps:
+      - name: Probe the SessionService through the gateway
+        env:
+          A2A_URL: https://kagent.schlieren.ubique.ch
+        run: |
+          TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$A2A_URL" | jq -r .value)
+          SID="01a2b966-806e-7018-abab-8e1cde7d23bc"
+          printf '\x00\x00\x00\x26\x0a\x24%s' "$SID" > req.bin
+          printf '\x00\x00\x00\x00\x26\x0a\x24%s' "$SID" > req-native.bin
+          echo "req.bin: $(wc -c < req.bin | tr -d ' ')B, req-native.bin: $(wc -c < req-native.bin | tr -d ' ')B"
+          echo "=== curl version:"
+          curl --version | head -1
+          echo "=== grpc-web via gateway (full response headers):"
+          curl -s -D hdr.txt -o body.bin -w 'CODE=%{http_code} PROTO=%{http_version}\n' -X POST \
+            "$A2A_URL/api/kagent.api.v1.SessionService/ListSessionShares" \
+            -H 'Content-Type: application/grpc-web+proto' \
+            -H "Authorization: Bearer $TOKEN" \
+            --data-binary @req.bin
+          cat hdr.txt | tr -d '\r'
+          echo "body: $(wc -c < body.bin | tr -d ' ')B"
+          od -An -c -N240 body.bin
+          echo "=== request trace (grpc-web):"
+          curl -s --trace-ascii trace.txt -o /dev/null -X POST \
+            "$A2A_URL/api/kagent.api.v1.SessionService/ListSessionShares" \
+            -H 'Content-Type: application/grpc-web+proto' \
+            -H "Authorization: Bearer $TOKEN" \
+            --data-binary @req.bin
+          grep -iE "=> (send|data)|content-length|content-type|:path|:method|:authority" trace.txt | head -14
+          echo "=== native gRPC via gateway (unframed proto):"
+          curl -s -D hdr2.txt -o body2.bin -w 'CODE=%{http_code} PROTO=%{http_version}\n' -X POST \
+            "$A2A_URL/api/kagent.api.v1.SessionService/ListSessionShares" \
+            -H 'Content-Type: application/grpc' \
+            -H "Authorization: Bearer $TOKEN" \
+            --data-binary @req-native.bin
+          cat hdr2.txt | tr -d '\r' | grep -iE "grpc-status|grpc-message|content-type|HTTP"
+          echo "body2: $(wc -c < body2.bin | tr -d ' ')B"
+          od -An -c -N120 body2.bin
