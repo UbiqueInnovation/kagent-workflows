@@ -123,11 +123,12 @@ jobs:
           grpc_body() { printf '\x00\x00\x00\x26\x0a\x24%s' "$1" > req.bin; }
           connect() {
             grpc_body "$2"
-            curl -s -o connect.out -w '%{http_code}' -X POST \
+            curl -s -o connect.out -w '%{http_code} h%{http_version}' -X POST \
               -H 'Content-Type: application/grpc-web+proto' \
               -H "Authorization: Bearer $TOKEN" \
               "$A2A_URL/api/$1" --data-binary @req.bin > connect.code || true
             [ -s connect.code ] || printf '000' > connect.code
+            echo "connect $1: $(cat connect.code 2>/dev/null) body=$(wc -c < connect.out 2>/dev/null | tr -d ' ')"
           }
           # Value of the first LEN field numbered 2 in the response message
           # (after the 5-byte frame header) — CreateSessionShare's token, which
