@@ -112,24 +112,57 @@ jobs:
           # recorded in a previous round's status comment while the share still
           # exists, else mint (or re-mint) one. v1.1.1 shares are live views —
           # no refresh needed.
-          # The controller serves Connect RPCs under /api/ (the UI's nginx
-          # proxies its /api/ calls there with the path preserved); the A2A
-          # mux on the same port answers unknown paths with an empty 200, so
-          # a missing prefix fails silently. Code + body go to files: a
-          # command substitution would run connect() in a subshell and lose
-          # the HTTP code.
+          # The controller routes its HTTP port by content type, not path: gRPC
+          # and gRPC-Web requests reach the SessionService, everything else
+          # (including application/json) falls to a mux that answers empty 200.
+          # All three share RPCs take their key as proto field 1 (string), so
+          # one framed body serves all: flag 0 + 32-bit length (0x26 = 38) +
+          # 0a 24 + the 36-byte value. The body goes through a file — command
+          # substitution would eat the frame header's NUL bytes — as do the
+          # HTTP code (subshells) and the response (parsed below).
+          grpc_body() { printf '\x00\x00\x00\x26\x0a\x24%s' "$1" > req.bin; }
           connect() {
+            grpc_body "$2"
             curl -s -o connect.out -w '%{http_code}' -X POST \
-              -H 'Content-Type: application/json' \
+              -H 'Content-Type: application/grpc-web+proto' \
               -H "Authorization: Bearer $TOKEN" \
-              "$A2A_URL/api/$1" --data "$2" > connect.code || true
+              "$A2A_URL/api/$1" --data-binary @req.bin > connect.code || true
             [ -s connect.code ] || printf '000' > connect.code
-            cat connect.out
           }
-          SHARE_ID=$(connect kagent.api.v1.SessionService/ListSessionShares \
-            "$(jq -n --arg s "$CONTEXT_ID" '{sessionId: $s}')" \
-            | jq -r '.shares[0].id // empty' 2>/dev/null || true)
+          # Value of the first LEN field numbered 2 in the response message
+          # (after the 5-byte frame header) — CreateSessionShare's token, which
+          # the controller returns only at creation. The TLV walk is needed
+          # because the timestamp before the token varies its offset. Empty
+          # when the field is absent (errors, empty responses).
+          proto_field2() {
+            mlen=0
+            for b in $(od -An -tu1 -j2 -N4 connect.out 2>/dev/null | tr -s " "); do
+              mlen=$(( mlen * 256 + b ))
+            done
+            pos=6
+            end=$(( 5 + mlen ))
+            while [ "$pos" -lt "$end" ]; do
+              tag=$(od -An -tu1 -j"$((pos - 1))" -N1 connect.out 2>/dev/null | tr -dc "0-9")
+              pos=$(( pos + 1 ))
+              [ $(( tag & 7 )) -eq 2 ] || break
+              len=$(od -An -tu1 -j"$((pos - 1))" -N1 connect.out 2>/dev/null | tr -dc "0-9")
+              pos=$(( pos + 1 ))
+              if [ $(( tag >> 3 )) -eq 2 ]; then
+                tail -c "+$pos" connect.out | head -c "$len"
+                return 0
+              fi
+              pos=$(( pos + len ))
+            done
+          }
+          connect kagent.api.v1.SessionService/ListSessionShares "$CONTEXT_ID"
           LIST_CODE=$(cat connect.code 2>/dev/null || echo '?')
+          # shares[0].id: when a share exists, bytes 8-9 of the response are
+          # the id field's tag+len (0a 24) and the UUID occupies bytes 10-45.
+          SHARE_ID=""
+          if [ "$(od -An -tu1 -j7 -N1 connect.out 2>/dev/null | tr -dc "0-9")" = "10" ] && \
+             [ "$(od -An -tu1 -j8 -N1 connect.out 2>/dev/null | tr -dc "0-9")" = "36" ]; then
+            SHARE_ID=$(tail -c +10 connect.out | head -c 36)
+          fi
           SHARE_TOKEN=""
           if [ -n "$SHARE_ID" ]; then
             SHARE_TOKEN=$(curl -sf -H "Authorization: bearer $GH_TOKEN" \
@@ -138,17 +171,14 @@ jobs:
               | grep -oE '/shared/agent/[^/)]+/[^/ )]+' | tail -1 | sed 's#.*/##' || true)
             if [ -z "$SHARE_TOKEN" ]; then
               # Share exists but its token is lost — re-mint.
-              connect kagent.api.v1.SessionService/RevokeSessionShare \
-                "$(jq -n --arg i "$SHARE_ID" '{shareId: $i}')" >/dev/null 2>&1 || true
-              SHARE_ID=""
+              connect kagent.api.v1.SessionService/RevokeSessionShare "$SHARE_ID" || true
             fi
           fi
-          if [ -z "$SHARE_ID" ]; then
-            SHARE_TOKEN=$(connect kagent.api.v1.SessionService/CreateSessionShare \
-              "$(jq -n --arg s "$CONTEXT_ID" '{sessionId: $s}')" \
-              | jq -r '.token // empty' 2>/dev/null || true)
+          if [ -z "$SHARE_TOKEN" ]; then
+            connect kagent.api.v1.SessionService/CreateSessionShare "$CONTEXT_ID"
+            SHARE_TOKEN=$(proto_field2)
             if [ -z "$SHARE_TOKEN" ]; then
-              echo "create body: $(head -c 200 connect.out 2>/dev/null)"
+              echo "create response: $(od -An -c -N200 connect.out 2>/dev/null | head -3)"
             fi
           fi
           CREATE_CODE=$(cat connect.code 2>/dev/null || echo '?')
