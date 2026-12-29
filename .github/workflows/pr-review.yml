@@ -115,18 +115,21 @@ jobs:
           # The controller serves Connect RPCs under /api/ (the UI's nginx
           # proxies its /api/ calls there with the path preserved); the A2A
           # mux on the same port answers unknown paths with an empty 200, so
-          # a missing prefix fails silently. Log the HTTP codes.
+          # a missing prefix fails silently. Code + body go to files: a
+          # command substitution would run connect() in a subshell and lose
+          # the HTTP code.
           connect() {
-            CONNECT_CODE=$(curl -s -o connect.out -w '%{http_code}' -X POST \
+            curl -s -o connect.out -w '%{http_code}' -X POST \
               -H 'Content-Type: application/json' \
               -H "Authorization: Bearer $TOKEN" \
-              "$A2A_URL/api/$1" --data "$2") || CONNECT_CODE=000
+              "$A2A_URL/api/$1" --data "$2" > connect.code || true
+            [ -s connect.code ] || printf '000' > connect.code
             cat connect.out
           }
           SHARE_ID=$(connect kagent.api.v1.SessionService/ListSessionShares \
             "$(jq -n --arg s "$CONTEXT_ID" '{sessionId: $s}')" \
             | jq -r '.shares[0].id // empty' 2>/dev/null || true)
-          LIST_CODE=$CONNECT_CODE
+          LIST_CODE=$(cat connect.code 2>/dev/null || echo '?')
           SHARE_TOKEN=""
           if [ -n "$SHARE_ID" ]; then
             SHARE_TOKEN=$(curl -sf -H "Authorization: bearer $GH_TOKEN" \
@@ -140,13 +143,15 @@ jobs:
               SHARE_ID=""
             fi
           fi
-          CREATE_CODE=skipped
           if [ -z "$SHARE_ID" ]; then
             SHARE_TOKEN=$(connect kagent.api.v1.SessionService/CreateSessionShare \
               "$(jq -n --arg s "$CONTEXT_ID" '{sessionId: $s}')" \
               | jq -r '.token // empty' 2>/dev/null || true)
-            CREATE_CODE=$CONNECT_CODE
+            if [ -z "$SHARE_TOKEN" ]; then
+              echo "create body: $(head -c 200 connect.out 2>/dev/null)"
+            fi
           fi
+          CREATE_CODE=$(cat connect.code 2>/dev/null || echo '?')
           echo "share calls: ListSessionShares HTTP $LIST_CODE, CreateSessionShare HTTP $CREATE_CODE"
           # Sticky status comment, posted before the turn starts so anyone can
           # watch the agent work live; the final step PATCHes the same comment
