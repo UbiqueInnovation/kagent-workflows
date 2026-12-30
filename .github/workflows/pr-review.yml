@@ -124,14 +124,12 @@ jobs:
           grpc_body() { printf '\000\000\000\000\046\012\044%s' "$1" > req.bin; }
           connect() {
             grpc_body "$2"
-            curl -s -D connect.hdr -o connect.out -w '%{http_code} h%{http_version}' -X POST \
+            curl -s -o connect.out -w '%{http_code} h%{http_version}' -X POST \
               -H 'Content-Type: application/grpc-web+proto' \
               -H "Authorization: Bearer $TOKEN" \
               "$A2A_URL/api/$1" --data-binary @req.bin > connect.code || true
             [ -s connect.code ] || printf '000' > connect.code
             echo "connect $1: $(cat connect.code 2>/dev/null) body=$(wc -c < connect.out 2>/dev/null | tr -d ' ')B"
-            echo "connect $1 resp: $(tr -d '\r' < connect.hdr 2>/dev/null | tr '\n' ';' | cut -c1-220)"
-            echo "connect $1 bytes: $(od -An -c -N48 connect.out 2>/dev/null | head -2 | tr '\n' ' ')"
           }
           # Value of the first LEN field numbered 2 in the response message
           # (after the 5-byte frame header) — CreateSessionShare's token, which
@@ -160,15 +158,6 @@ jobs:
           }
           connect kagent.api.v1.SessionService/ListSessionShares "$CONTEXT_ID"
           LIST_CODE=$(cat connect.code 2>/dev/null || echo '?')
-          # Diagnostic: the same call forced over HTTP/1.1 — if this one gets a
-          # body while the protocol-negotiated (h2) call stays empty, the
-          # gateway hop treats the two protocols differently.
-          curl -s --http1.1 -o probe.out -w '%{http_code}' -X POST \
-            -H 'Content-Type: application/grpc-web+proto' \
-            -H "Authorization: Bearer $TOKEN" \
-            "$A2A_URL/api/kagent.api.v1.SessionService/ListSessionShares" \
-            --data-binary @req.bin > probe.code || true
-          echo "h1.1 probe: $(cat probe.code 2>/dev/null) body=$(wc -c < probe.out 2>/dev/null | tr -d ' ')B"
           # shares[0].id: when a share exists, bytes 8-9 of the response are
           # the id field's tag+len (0a 24) and the UUID occupies bytes 10-45.
           SHARE_ID=""
@@ -190,9 +179,6 @@ jobs:
           if [ -z "$SHARE_TOKEN" ]; then
             connect kagent.api.v1.SessionService/CreateSessionShare "$CONTEXT_ID"
             SHARE_TOKEN=$(proto_field2)
-            if [ -z "$SHARE_TOKEN" ]; then
-              echo "create response: $(od -An -c -N200 connect.out 2>/dev/null | head -3)"
-            fi
           fi
           CREATE_CODE=$(cat connect.code 2>/dev/null || echo '?')
           echo "share calls: ListSessionShares HTTP $LIST_CODE, CreateSessionShare HTTP $CREATE_CODE"
