@@ -117,10 +117,11 @@ jobs:
           # (including application/json) falls to a mux that answers empty 200.
           # All three share RPCs take their key as proto field 1 (string), so
           # one framed body serves all: flag 0 + 32-bit length (0x26 = 38) +
-          # 0a 24 + the 36-byte value. The body goes through a file — command
+          # 0a 24 + the 36-byte value. Octal escapes, not \xHH: the runner shell
+          # prints them literally. The body goes through a file — command
           # substitution would eat the frame header's NUL bytes — as do the
           # HTTP code (subshells) and the response (parsed below).
-          grpc_body() { printf '\x00\x00\x00\x00\x26\x0a\x24%s' "$1" > req.bin; }
+          grpc_body() { printf '\000\000\000\000\046\012\044%s' "$1" > req.bin; }
           connect() {
             grpc_body "$2"
             curl -s -D connect.hdr -o connect.out -w '%{http_code} h%{http_version}' -X POST \
